@@ -4,7 +4,7 @@ import { formatMoney } from '../lib/utils'
 import HelpTip from '../components/HelpTip'
 import { IRS_TAX_REVIEW_LINKS, TAX_REVIEW_CHECKLIST_ITEMS, taxReviewFlags } from '../lib/taxReview'
 import { recordPlatformEvent } from '../lib/platformEvents'
-import { hasSplitMileageRates, mileageRateForDate, mileageRateSummary, suggestedMileageRateCents } from '../lib/mileageRates'
+import { hasSplitMileageRates, isMileageRateCents, isMileageTaxYear, mileageExportValues, mileageRateSummary, suggestedMileageRateCents } from '../lib/mileageRates'
 
 type IncomeBasis = 'cash' | 'accrual'
 
@@ -39,14 +39,14 @@ export default function TaxPage() {
   const { db, write, loading, session } = useData()
   const [year, setYear] = useState(String(new Date().getFullYear()))
   const [basis, setBasis] = useState<IncomeBasis>('cash')
-  const [mileageRateCents, setMileageRateCents] = useState(String(db.settings.taxMileageRateCents ?? suggestedMileageRateCents(year)))
+  const [mileageRateDraft, setMileageRateDraft] = useState<string>()
+  const [mileageRateError, setMileageRateError] = useState<string>()
   const [entered1099ByPayor, setEntered1099ByPayor] = useState<Record<string, string>>({})
 
   function changeYear(nextYear: string) {
     setYear(nextYear)
-    if (db.settings.taxMileageRateCents == null) {
-      setMileageRateCents(String(suggestedMileageRateCents(nextYear)))
-    }
+    setMileageRateDraft(undefined)
+    setMileageRateError(undefined)
   }
 
   const incomeRows = useMemo(() => {
@@ -88,7 +88,7 @@ export default function TaxPage() {
   const mileageRows = useMemo(() => {
     const gameMileage = db.games
       .filter((g) => g.status !== 'Canceled')
-      .filter((g) => g.gameDate.startsWith(year))
+      .filter((g) => g.gameDate.slice(0, 4) === year)
       .map((g) => ({
         source: 'Game',
         date: g.gameDate,
@@ -100,7 +100,7 @@ export default function TaxPage() {
 
     const expenseMileage = db.expenses
       .filter((e) => e.category === 'Mileage')
-      .filter((e) => e.expenseDate.startsWith(year))
+      .filter((e) => e.expenseDate.slice(0, 4) === year)
       .map((e) => ({
         source: 'Expense',
         date: e.expenseDate,
@@ -183,32 +183,30 @@ export default function TaxPage() {
     return { income, miles, expenses, deductibleExpenses }
   }, [incomeRows, mileageRows, expenseRows, deductibleExpenseRows])
 
-  const parsedMileageRateCents = Number(mileageRateCents)
-  const mileageRateInputIsValid = Number.isFinite(parsedMileageRateCents) && parsedMileageRateCents >= 0
+  const ratesByYear = db.settings.taxMileageRatesByYear
+  const savedRateForYear = ratesByYear?.[year]
+  const officialRate = suggestedMileageRateCents(year)
   const splitMileageRates = hasSplitMileageRates(year)
-  const displayedMileageRateCents = splitMileageRates ? String(suggestedMileageRateCents(year)) : mileageRateCents
-  const mileageRateIsValid = splitMileageRates || mileageRateInputIsValid
-  const mileageRateConfirmed = db.settings.taxMileageRateCents != null
+  const hasOfficialRate = officialRate !== undefined
+  const hasCustomRate = !hasOfficialRate && isMileageRateCents(savedRateForYear)
+  const mileageRateConfirmed = hasOfficialRate ? savedRateForYear === null : hasCustomRate
+  const displayedMileageRateCents = hasOfficialRate
+    ? String(officialRate)
+    : mileageRateDraft ?? (hasCustomRate ? String(savedRateForYear) : '')
+  const parsedMileageRateCents = Number(displayedMileageRateCents)
+  const canSaveMileageRate = isMileageTaxYear(year) &&
+    (hasOfficialRate ? !mileageRateConfirmed : displayedMileageRateCents.trim() !== '' && isMileageRateCents(parsedMileageRateCents))
   const mileageRateSummaryText = mileageRateSummary(year)
 
-  const mileageExportRows = useMemo(() => {
-    return mileageRows.map((r) => {
-      const matchedRate = splitMileageRates ? mileageRateForDate(r.date) : undefined
-      const rate = matchedRate?.rateCents ?? (mileageRateInputIsValid ? parsedMileageRateCents : 0)
-      return {
-        ...r,
-        rateCents: rate,
-        ratePeriod: splitMileageRates
-          ? matchedRate?.label ?? 'No configured rate for this date'
-          : 'Saved flat rate',
-        estimatedStandardMileageAmount: Number(((r.miles * rate) / 100).toFixed(2)),
-      }
-    })
-  }, [mileageRows, mileageRateInputIsValid, parsedMileageRateCents, splitMileageRates])
+  const mileageExportRows = useMemo(() => mileageRows.map((row) => ({
+    ...row,
+    ...mileageExportValues(row.date, row.miles, ratesByYear),
+  })), [mileageRows, ratesByYear])
 
   const mileageEstimate = useMemo(() => {
-    return mileageExportRows.reduce((sum, row) => sum + row.estimatedStandardMileageAmount, 0)
-  }, [mileageExportRows])
+    if ((!hasOfficialRate && !hasCustomRate) || mileageExportRows.some((row) => row.estimatedStandardMileageAmount === null)) return null
+    return mileageExportRows.reduce((sum, row) => sum + (row.estimatedStandardMileageAmount ?? 0), 0)
+  }, [hasOfficialRate, hasCustomRate, mileageExportRows])
 
   const reconRows = useMemo(() => {
     return incomeByPayor.map((r) => {
@@ -252,19 +250,18 @@ export default function TaxPage() {
     void recordPlatformEvent(session?.access_token, 'tax_export_downloaded', { exportType: 'review_checklist', year, rowCount: reviewChecklistRows.length })
   }
 
-  async function saveMileageRate() {
-    if (!mileageRateIsValid) {
-      alert('Enter a mileage rate of 0 or higher.')
-      return
+  async function writeMileageRate(value?: number | null) {
+    const nextRates = { ...ratesByYear }
+    if (value === undefined) delete nextRates[year]
+    else nextRates[year] = value
+
+    setMileageRateError(undefined)
+    try {
+      await write({ ...db, settings: { ...db.settings, taxMileageRatesByYear: nextRates } })
+      setMileageRateDraft(undefined)
+    } catch {
+      setMileageRateError('Could not save the mileage rate. Please try again.')
     }
-    const rateToSave = splitMileageRates ? suggestedMileageRateCents(year) : parsedMileageRateCents
-    await write({
-      ...db,
-      settings: {
-        ...db.settings,
-        taxMileageRateCents: rateToSave,
-      },
-    })
   }
 
   const qualityChecks = useMemo(() => {
@@ -298,8 +295,8 @@ export default function TaxPage() {
 
         <div className="row">
           <div className="field">
-            <label>Tax year</label>
-            <input type="number" min={2000} max={2100} step={1} value={year} onChange={(e) => changeYear(e.target.value)} />
+            <label htmlFor="tax-year">Tax year</label>
+            <input id="tax-year" type="number" min={2000} max={2100} step={1} value={year} disabled={loading} onChange={(e) => changeYear(e.target.value)} />
           </div>
           <div className="field">
             <label>Income view</label>
@@ -310,25 +307,29 @@ export default function TaxPage() {
             <div className="small">Use the view that matches how you and your preparer review records.</div>
           </div>
           <div className="field">
-            <label>{splitMileageRates ? 'Mileage rates by date' : 'Standard mileage rate (cents per mile)'}</label>
-            <input
-              type="number"
-              min={0}
-              step="0.1"
-              value={displayedMileageRateCents}
-              onChange={(e) => {
-                if (!splitMileageRates) setMileageRateCents(e.target.value)
-              }}
-              disabled={splitMileageRates}
-            />
+            {splitMileageRates ? <strong>Mileage rates by date</strong> : (
+              <>
+                <label htmlFor="tax-mileage-rate">{hasOfficialRate ? 'IRS business mileage rate (cents per mile)' : 'Optional custom rate (cents per mile)'}</label>
+                <input
+                  id="tax-mileage-rate"
+                  type="number"
+                  min={0}
+                  max={1000}
+                  step="0.1"
+                  value={displayedMileageRateCents}
+                  onChange={(e) => setMileageRateDraft(e.target.value)}
+                  disabled={hasOfficialRate || loading}
+                />
+              </>
+            )}
             <div className="small">
               {mileageRateSummaryText} {splitMileageRates ? 'Whistle Keeper applies the rate by mileage date in the mileage estimate and CSV export. ' : ''}
               Verify the rate and whether your miles can be used before relying on an export. <a href="https://www.irs.gov/publications/p463" target="_blank" rel="noreferrer">Review IRS mileage guidance</a>.
             </div>
             <div className="small">
-              {mileageRateConfirmed
-                ? splitMileageRates ? 'Date-based mileage rates confirmed for this record set.' : 'Mileage rate saved for this record set.'
-                : splitMileageRates ? 'Review and confirm these date-based rates once to complete tax record setup.' : 'Review this rate and save it once to complete tax record setup.'}
+              {hasOfficialRate
+                ? mileageRateConfirmed ? `IRS rates confirmed for ${year}.` : `Review and confirm the IRS rates for ${year} to complete tax record setup.`
+                : hasCustomRate ? `Custom rate saved for ${year} only (not an IRS rate).` : 'You can still export your miles. Dollar estimates stay blank unless you save a custom rate for this year.'}
             </div>
           </div>
         </div>
@@ -344,7 +345,7 @@ export default function TaxPage() {
           </div>
           <div className="box">
             <div className="label">Mileage calculation estimate</div>
-            <div className="value">{formatMoney(mileageEstimate)}</div>
+            <div className="value">{mileageEstimate === null ? 'Unavailable' : formatMoney(mileageEstimate)}</div>
           </div>
           <div className="box">
             <div className="label">Marked for tax review</div>
@@ -357,7 +358,8 @@ export default function TaxPage() {
         </div>
 
         <div className="btnbar" style={{ marginTop: 10 }}>
-          <button className="btn" onClick={saveMileageRate} disabled={loading || !mileageRateIsValid}>{splitMileageRates ? 'Confirm date-based rates' : mileageRateConfirmed ? 'Update mileage rate' : 'Save mileage rate'}</button>
+          <button className="btn" onClick={() => { void writeMileageRate(hasOfficialRate ? null : parsedMileageRateCents) }} disabled={loading || !canSaveMileageRate}>{hasOfficialRate ? 'Confirm IRS mileage rates' : 'Save custom rate for this year'}</button>
+          {hasCustomRate && <button className="btn" onClick={() => { void writeMileageRate() }} disabled={loading}>Remove custom rate</button>}
           <button className="btn primary" onClick={exportIncomeCsv}>Export Income CSV</button>
           <button className="btn" onClick={exportMileageCsv}>Export Mileage CSV</button>
           <button className="btn" onClick={exportExpensesCsv}>Export Expenses CSV</button>
@@ -365,12 +367,10 @@ export default function TaxPage() {
           <button className="btn" onClick={exportReviewChecklistCsv}>Export Review Checklist CSV</button>
         </div>
 
+        {mileageRateError && <p className="small" role="alert">{mileageRateError}</p>}
         <div className="footer-note">
           Exports are record summaries for review. Keep receipts, assignment records, payment records, reimbursement details, and any notes your preparer asks for.
         </div>
-        {!mileageRateConfirmed ? (
-          <p className="small"><span className="pill warn">Tax record setup stays incomplete until you save the mileage rate for the year you are preparing.</span></p>
-        ) : null}
       </section>
 
       <section className="card tax-confidence-card">

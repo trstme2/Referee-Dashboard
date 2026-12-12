@@ -1,4 +1,5 @@
 import type { DB, Settings } from './types'
+import { isMileageRateCents, readMileageRatesByYear } from './mileageRates'
 
 export type OnboardingStepId = 'profile' | 'assignments' | 'requirements' | 'tax'
 export type OnboardingStepKind = 'required' | 'recommended' | 'optional'
@@ -20,8 +21,10 @@ export function hasRequiredProfileSetup(settings: Pick<Settings, 'homeAddress' |
     Boolean(settings.defaultTimezone?.trim())
 }
 
-function hasConfirmedTaxMileageRate(settings: Pick<Settings, 'taxMileageRateCents'>): boolean {
-  return typeof settings.taxMileageRateCents === 'number' && Number.isFinite(settings.taxMileageRateCents) && settings.taxMileageRateCents >= 0
+function hasConfirmedTaxMileageRate(settings: Pick<Settings, 'taxMileageRateCents' | 'taxMileageRatesByYear'>): boolean {
+  // Maintain completion for existing users without assigning their old rate to a year.
+  return isMileageRateCents(settings.taxMileageRateCents) ||
+    Object.keys(readMileageRatesByYear(settings.taxMileageRatesByYear)).length > 0
 }
 
 export function getOnboardingSteps(db: DB, options?: OnboardingProgressOptions): OnboardingStep[] {

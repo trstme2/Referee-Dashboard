@@ -1,3 +1,4 @@
+import { readMileageRatesByYear } from './mileageRates'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { DB, Settings } from './types'
 import { createFreshDB, loadDB, resetDB, saveDB } from './storage'
@@ -481,6 +482,7 @@ function rowToSettings(r: any): Settings {
     otherWorkAddressLongitude: r.other_work_address_longitude != null ? Number(r.other_work_address_longitude) : undefined,
     defaultTimezone: r.default_timezone ?? 'America/New_York',
     taxMileageRateCents: r.tax_mileage_rate_cents == null ? undefined : Number(r.tax_mileage_rate_cents),
+    taxMileageRatesByYear: r.tax_mileage_rates_by_year == null ? undefined : readMileageRatesByYear(r.tax_mileage_rates_by_year),
     weeklyGamesEmailEnabled: Boolean(r.weekly_games_email_enabled ?? false),
     onboardingCompletedAt: r.onboarding_completed_at ?? undefined,
     trackedSports: Array.isArray(r.tracked_sports) ? r.tracked_sports : [],
@@ -647,6 +649,9 @@ function settingsToRow(s: Settings, userId: string) {
     other_work_address_longitude: s.otherWorkAddressLongitude ?? null,
     default_timezone: s.defaultTimezone || 'America/New_York',
     tax_mileage_rate_cents: s.taxMileageRateCents ?? null,
+    ...(s.taxMileageRatesByYear === undefined ? {} : {
+      tax_mileage_rates_by_year: readMileageRatesByYear(s.taxMileageRatesByYear),
+    }),
     weekly_games_email_enabled: Boolean(s.weeklyGamesEmailEnabled),
     onboarding_completed_at: s.onboardingCompletedAt || null,
     tracked_sports: Array.isArray(s.trackedSports) ? s.trackedSports : [],
