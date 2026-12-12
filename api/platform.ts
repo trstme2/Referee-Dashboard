@@ -4,6 +4,7 @@ import { logApiDone, logApiError, logApiStart } from '../src/server/observabilit
 import { ensurePlatformProfile, isAdminRole, isMissingPlatformTableError, recordAppEvent, requireAdminProfile, requireOwnerProfile, sanitizeEventMetadata } from '../src/server/platform-auth.js'
 import { appUrl, escapeEmailHtml, sendTransactionalEmail, supportEmail } from '../src/server/email.js'
 import { upsertUserSettingsCompat } from '../src/lib/userSettingsCompat.js'
+import { readMileageRatesByYear } from '../src/lib/mileageRates.js'
 import { BetaAccessRequestInput, validateBetaAccessRequest } from '../src/lib/betaAccess.js'
 import { loadSensitiveDataMigrationStatus, migrateLegacySensitiveData } from '../src/server/sensitive-data-migration.js'
 
@@ -112,6 +113,9 @@ function sanitizeUserSettingsPayload(payload: any, userId: string) {
     other_work_address_longitude: otherWorkAddress ? coordinate(payload.other_work_address_longitude, 'Other work address longitude', -180, 180) : null,
     default_timezone: timezone,
     tax_mileage_rate_cents: coordinate(payload.tax_mileage_rate_cents, 'Mileage rate', 0, 1000),
+    ...(payload.tax_mileage_rates_by_year === undefined ? {} : {
+      tax_mileage_rates_by_year: readMileageRatesByYear(payload.tax_mileage_rates_by_year),
+    }),
     weekly_games_email_enabled: Boolean(payload.weekly_games_email_enabled),
     onboarding_completed_at: completedAt,
     tracked_sports: list(payload.tracked_sports, 'Tracked sports', 20, 60),

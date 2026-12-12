@@ -22,6 +22,7 @@ begin
       other_work_address_longitude numeric null,
       default_timezone text null,
       tax_mileage_rate_cents numeric null default 72.5,
+      tax_mileage_rates_by_year jsonb not null default '{}'::jsonb,
       weekly_games_email_enabled boolean not null default false,
       onboarding_completed_at timestamptz null,
       calendar_export_token text null,
@@ -61,6 +62,7 @@ begin
     if not exists (select 1 from information_schema.columns where table_schema='public' and table_name='user_settings' and column_name='tax_mileage_rate_cents') then
       alter table public.user_settings add column tax_mileage_rate_cents numeric null default 72.5;
     end if;
+    alter table public.user_settings add column if not exists tax_mileage_rates_by_year jsonb not null default '{}'::jsonb;
     if not exists (select 1 from information_schema.columns where table_schema='public' and table_name='user_settings' and column_name='calendar_export_token') then
       alter table public.user_settings add column calendar_export_token text null;
     end if;
@@ -242,6 +244,7 @@ create table if not exists public.user_settings (
   other_work_address_longitude numeric null,
   default_timezone text null,
   tax_mileage_rate_cents numeric null default 72.5,
+  tax_mileage_rates_by_year jsonb not null default '{}'::jsonb,
   weekly_games_email_enabled boolean not null default false,
   onboarding_completed_at timestamptz null,
   calendar_export_token text null,

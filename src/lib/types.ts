@@ -27,7 +27,10 @@ export interface Settings {
   otherWorkAddressLatitude?: number
   otherWorkAddressLongitude?: number
   defaultTimezone?: string
+  /** Legacy, unscoped; never used for estimates. */
   taxMileageRateCents?: number
+  /** Null records acknowledgement of an official rate; a number is a custom rate. */
+  taxMileageRatesByYear?: Record<string, number | null>
   weeklyGamesEmailEnabled?: boolean
   onboardingCompletedAt?: string
   trackedSports: string[]

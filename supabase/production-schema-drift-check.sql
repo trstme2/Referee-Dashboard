@@ -37,6 +37,7 @@ expected_columns(table_name, column_name) as (
     ('user_settings', 'other_work_address_longitude'),
     ('user_settings', 'default_timezone'),
     ('user_settings', 'tax_mileage_rate_cents'),
+    ('user_settings', 'tax_mileage_rates_by_year'),
     ('user_settings', 'weekly_games_email_enabled'),
     ('user_settings', 'onboarding_completed_at'),
     ('user_settings', 'calendar_export_token'),
