@@ -20,11 +20,16 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
 
       - name: Install
         run: npm ci
+
+      - name: Verify patched archive dependency and Vercel tracing
+        run: |
+          npm ls tar --all
+          node -e "const assert = require('node:assert/strict'); const expected = require('./package.json').overrides['@mapbox/node-pre-gyp'].tar; assert.equal(require('./node_modules/tar/package.json').version, expected); assert.equal(typeof require('tar').extract, 'function'); assert.equal(typeof require('@mapbox/node-pre-gyp').find, 'function'); const { nodeFileTrace } = require('@vercel/nft'); nodeFileTrace(['scripts/audit-production-dependencies.mjs']).then(r => assert(r.fileList.has(require('node:path').join('scripts', 'audit-production-dependencies.mjs')))).catch(e => { console.error(e); process.exitCode = 1; });"
 
       - name: Typecheck
         run: npm run typecheck:all --if-present
